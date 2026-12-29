@@ -1,0 +1,40 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>第十二课 · 线段与长方体</title>
+<style>
+*{box-sizing:border-box}body{background:#eff4f7;color:#193449;font:15px system-ui;margin:auto;max-width:1020px;padding:18px}h1{font-size:23px}nav,.pair,header,.row{display:flex;gap:10px;align-items:center}button,section{background:white;border:1px solid #dae4ea;border-radius:12px;padding:12px;color:inherit}button{cursor:pointer;font:inherit;flex:1}button.on{background:#086b71;color:white}button small{display:block}section{margin:12px 0;padding:16px}header{justify-content:space-between;flex-wrap:wrap}.pair>div{width:50%}svg{display:block;width:100%}input{flex:1;accent-color:#086b71;min-width:50px}output{font-family:monospace;font-size:15px}small{font-size:13px} .bar{height:15px;background:#edf1f5;flex:1;position:relative;border-radius:4px}.bar div{height:100%;border-radius:4px}.bar i{position:absolute;top:-5px;height:25px;border-right:2px solid #142d40}.row{margin:14px 0}.row b{width:42px}.row output{width:126px}p{margin:10px 0 0;line-height:1.6}#explain{background:#eff6f8;padding:10px;border-radius:7px} @media(max-width:650px){nav{display:grid;grid-template-columns:1fr 1fr}.pair{display:block}.pair>div{width:100%}body{padding:7px}section{padding:10px}.row output{width:108px;font-size:13px}}
+</style>
+<h1>第 12 课　线段会碰到墙吗？</h1><nav id=tabs></nav>
+<section><header><b id=wall></b><small>深灰为墙体　浅橙为膨胀区　红线为碰撞段</small></header>
+<div class=pair><div id=xy></div><div id=xz></div></div>
+<header><output id=param></output><input aria-label="参数 t" id=t type=range min=0 max=1000 value=500><output id=coord></output></header></section>
+<section><header><b>各轴满足条件的 t 区间</b><strong id=result></strong></header><div id=bars></div>
+<small>左端 t = 0，右端 t = 1。黑线是当前进度，三个轴的色条同时覆盖黑线时，当前点碰墙。</small>
+<p id=explain></p></section>
+<small>只画选中的一个障碍物，坐标单位为米。全图结果还检查其余六个长方体和房间边界。显示值四舍五入，判定采用原始分数。</small>
+<script>
+const data=[{"title": "P0 \u2192 P27", "wall": "\u7b2c\u4e00\u9053\u95e8\u4f4e y \u4fa7\u5899", "p": [1.1, 1.5, 1.3], "q": [4.9, 4.5, 2.3], "box": [2.6, -0.4, -0.4, 3.8, 4.4, 4.4], "raw": [3.0, 0.0, 0.0, 3.4, 4.0, 4.0], "ranges": [[0.39473684210526316, 0.7105263157894737], [0, 0.9666666666666667], [0, 1], [0.39473684210526316, 0.7105263157894737]], "clear": false}, {"title": "P15 \u2192 P32", "wall": "\u7b2c\u4e00\u9053\u95e8\u4f4e y \u4fa7\u5899", "p": [2.5, 4.5, 2.3], "q": [5.9, 4.3, 2.5], "box": [2.6, -0.4, -0.4, 3.8, 4.4, 4.4], "raw": [3.0, 0.0, 0.0, 3.4, 4.0, 4.0], "ranges": [[0.029411764705882353, 0.38235294117647056], [0.5, 1], [0, 1], null], "clear": true}, {"title": "P15 \u2192 P32", "wall": "\u77ee\u5899", "p": [2.5, 4.5, 2.3], "q": [5.9, 4.3, 2.5], "box": [5.2, -0.4, -0.4, 6.8, 8.4, 2.4], "raw": [5.6, 0.0, 0.0, 6.4, 8.0, 2.0], "ranges": [[0.7941176470588235, 1], [0, 1], [0, 0.5], null], "clear": true}, {"title": "P43 \u2192 P50", "wall": "\u7b2c\u4e8c\u9053\u95e8\u9ad8 y \u4fa7\u5899", "p": [8.1, 3.5, 2.3], "q": [9.5, 3.5, 2.3], "box": [8.2, 3.6, -0.4, 9.4, 8.4, 4.4], "raw": [8.6, 4.0, 0.0, 9.0, 8.0, 4.0], "ranges": [[0.07142857142857142, 0.9285714285714286], null, [0, 1], null], "clear": true}], $=s=>document.getElementById(s), slider=$('t'),lerp=(d,t)=>d.p.map((v,i)=>v+(d.q[i]-v)*t)
+let index=0
+data.forEach((d,i)=>{let b=document.createElement('button');b.innerHTML=d.title+'<small>'+['穿墙','穿门','越过矮墙','恒定 Y 坐标'][i]+'</small>';b.onclick=()=>{index=i;slider.value=[500,250,800,500][i];draw()};$('tabs').append(b)})
+function plot(d,j,t){
+ let h=j===1?8:4, ux=35,uy=202/h, point=p=>[26+p[0]*ux,230-p[j]*uy]
+ function rect(b,col){return '<rect x="'+(26+ux*b[0])+'" y="'+(230-uy*b[j+3])+'" width="'+ux*(b[3]-b[0])+'" height="'+uy*(b[j+3]-b[j])+'" fill="'+col+'"/>'}
+ function line(a,b,col,w){let [x,y]=point(lerp(d,a)),[u,v]=point(lerp(d,b));return '<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+v+'" stroke="'+col+'" stroke-width="'+w+'"/>'}
+ let s='<svg viewBox="0 0 470 260"><text x="25" y="18" font-size="14" fill="#43596a">'+(j===1?'俯视 XY':'侧视 XZ（高度放大）')+'</text><svg x="26" y="28" width="420" height="202" viewBox="26 28 420 202"><rect x="26" y="28" width="420" height="202" fill="#f1f5f8"/>'+rect(d.box,'#ffdcaa')+rect(d.raw,'#536577')+'</svg>'
+ for(let x=0;x<=12;x+=2)s+='<text text-anchor="middle" x="'+(26+x*ux)+'" y="248" font-size="12">'+x+'</text>'
+ for(let y=0;y<=h;y+=2)s+='<text x="9" y="'+(234-y*uy)+'" font-size="12">'+y+'</text>'
+ s+=line(0,1,'#fff',6)+line(0,1,'#146fcb',3)
+ let r=d.ranges[3];if(r)s+=line(...r,'#cc3344',5)
+ for(let [v,col,rad] of [[0,'#dc4141',5],[1,'#0a9361',5],[t,r&&r[0]<=t&&t<=r[1]?'#cc3344':'#142d40',7]]){
+ let [x,y]=point(lerp(d,v));s+='<circle cx="'+x+'" cy="'+y+'" r="'+rad+'" fill="'+col+'" stroke="white" stroke-width="2"/>'}
+ return s+'</svg>'
+}
+function draw(){
+ let d=data[index],t=slider.value/1000;
+ [...$('tabs').children].forEach((b,i)=>b.classList.toggle('on',index===i))
+ $('wall').textContent=d.wall;$('xy').innerHTML=plot(d,1,t);$('xz').innerHTML=plot(d,2,t)
+ $('param').textContent='t = '+t.toFixed(3);$('coord').textContent='P = ('+lerp(d,t).map(v=>v.toFixed(2)).join(', ')+') m'
+ $('bars').innerHTML=d.ranges.map((r,i)=>'<div class=row><b>'+['X','Y','Z','交集'][i]+'</b><div class=bar>'+(r?'<div style="background:'+['#1676bd','#048d7c','#8568ba','#cc3344'][i]+';margin-left:'+r[0]*100+'%;width:'+(r[1]-r[0])*100+'%"></div>':'')+'<i style="left:'+100*t+'%"></i></div><output>'+(r?'['+r.map(v=>v.toFixed(3)).join(', ')+']':'∅')+'</output></div>').join('')
+ $('result').textContent='全图 clear = '+(d.clear?'True':'False')
+ $('explain').textContent=['三个区间有共同部分。拖动滑块，观察当前点何时进入红色线段。','X 离开墙的范围后，Y 才进入。两者没有重叠，所以能从门洞穿过。','俯视会看到蓝线穿过墙。看侧视图，Z 在 t = 0.5 后就高于膨胀墙顶，直到 t ≈ 0.794 才进入墙的 X 范围。','Y 固定在 3.5 m，始终小于这块膨胀墙的下界 3.6 m。Y 区间为空，无需做除法。'][index]
+}
+slider.oninput=draw;draw()
+</script></html>

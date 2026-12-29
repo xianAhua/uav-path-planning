@@ -1,0 +1,94 @@
+<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第十一课 · 三维 A* 路径简化</title>
+<style>
+*{box-sizing:border-box}body{background:#eef3f7;color:#19354a;font:15px system-ui;margin:0}main{max-width:1080px;margin:auto;padding:22px}header,nav,footer,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:24px;margin:0}small{color:#537084;font-size:14px}button{background:white;color:inherit;font:inherit;cursor:pointer;border:1px solid #ccdbe5;border-radius:9px;padding:7px 13px}button:hover{border-color:#07868a}button.on{color:white;background:#086d75;border-color:#086d75}button:disabled{opacity:.42;cursor:default}nav{margin:16px 0}nav button{flex:1;text-align:left;padding:12px 17px}b{font-size:19px;display:block;margin-top:3px}section,article{background:white;border-radius:14px;padding:14px 18px}canvas{width:100%;height:clamp(300px,47vh,530px);display:block;touch-action:none;cursor:grab}input{accent-color:#08767a}article{margin-top:12px}strong{font-size:17px}p{margin:8px 0 0;line-height:1.6}#slider{flex:1;min-width:90px}#status{font-weight:bold}footer{font-size:14px} @media(max-width:620px){main{padding:8px}section,article{padding:10px}button,nav button{padding:6px;font-size:13px}b{font-size:14px}h1{font-size:20px}nav{gap:4px}}
+</style><main>
+<header><h1>三维 A*　路径简化</h1><small>第 11 课　/　室内双门与矮墙</small></header>
+<nav id="routes"></nav>
+<section>
+<header><div class=row><button id=orbit>三维</button><button id=top>俯视 XY</button><button id=side>侧视 XZ</button></div><div class=row><label><input type=checkbox id=raw checked>原始折线</label><label><input type=checkbox id=pad>膨胀区 0.4 m</label></div></header>
+<canvas id=cv></canvas>
+<footer><span>🔴 起点　🟢 终点　<span style="color:#006ec9">● 当前路径</span>　<span style="color:#98600b">┄ 原始路径</span></span><small id=note></small></footer>
+</section>
+<article><header><strong id=title></strong><button id=demo>逐次尝试直连 →</button></header>
+<div id=controls hidden><div class=row><button id=prev>上一次</button><input type=range min=0 value=0 id=slider><button id=next>下一次</button><span id=status></span></div></div>
+<p id=info></p></article></main>
+<script>
+const D={"raw": [[1.1, 1.5, 1.3], [1.3, 1.7, 1.3], [1.5, 1.9, 1.5], [1.5, 2.1, 1.5], [1.5, 2.3, 1.5], [1.5, 2.5, 1.5], [1.5, 2.7, 1.5], [1.5, 2.9, 1.5], [1.5, 3.1, 1.5], [1.5, 3.3, 1.5], [1.7, 3.5, 1.5], [1.9, 3.7, 1.7], [2.1, 3.9, 1.9], [2.3, 4.1, 2.1], [2.5, 4.3, 2.3], [2.5, 4.5, 2.3], [2.7, 4.5, 2.3], [2.9, 4.5, 2.3], [3.1, 4.5, 2.3], [3.3, 4.5, 2.3], [3.5, 4.5, 2.3], [3.7, 4.5, 2.3], [3.9, 4.5, 2.3], [4.1, 4.5, 2.3], [4.3, 4.5, 2.3], [4.5, 4.5, 2.3], [4.7, 4.5, 2.3], [4.9, 4.5, 2.3], [5.1, 4.3, 2.5], [5.3, 4.3, 2.5], [5.5, 4.3, 2.5], [5.7, 4.3, 2.5], [5.9, 4.3, 2.5], [6.1, 4.1, 2.5], [6.3, 3.9, 2.5], [6.5, 3.9, 2.5], [6.7, 3.9, 2.5], [6.9, 3.9, 2.5], [7.1, 3.9, 2.5], [7.3, 3.9, 2.5], [7.5, 3.9, 2.5], [7.7, 3.9, 2.5], [7.9, 3.7, 2.5], [8.1, 3.5, 2.3], [8.3, 3.5, 2.3], [8.5, 3.5, 2.3], [8.7, 3.5, 2.3], [8.9, 3.5, 2.3], [9.1, 3.5, 2.3], [9.3, 3.5, 2.3], [9.5, 3.5, 2.3], [9.5, 3.7, 2.3], [9.7, 3.9, 2.3], [9.7, 4.1, 2.3], [9.9, 4.3, 2.1], [9.9, 4.5, 2.1], [10.1, 4.7, 1.9], [10.1, 4.9, 1.9], [10.1, 5.1, 1.9], [10.3, 5.3, 1.7], [10.5, 5.5, 1.7], [10.5, 5.7, 1.7], [10.7, 5.9, 1.5], [10.7, 6.1, 1.5], [10.7, 6.3, 1.5], [10.9, 6.5, 1.3]], "boxes": [[3.0, 0.0, 0.0, 3.4, 4.0, 4.0], [3.0, 6.6, 0.0, 3.4, 8.0, 4.0], [3.0, 4.0, 2.8, 3.4, 6.6, 4.0], [8.6, 0.0, 0.0, 9.0, 1.4, 4.0], [8.6, 4.0, 0.0, 9.0, 8.0, 4.0], [8.6, 1.4, 2.8, 9.0, 4.0, 4.0], [5.6, 0.0, 0.0, 6.4, 8.0, 2.0]], "n": 2, "res": 0.2, "routes": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65], [0, 1, 2, 9, 10, 14, 15, 27, 28, 32, 34, 41, 42, 43, 50, 51, 52, 53, 54, 55, 56, 58, 59, 60, 61, 62, 64, 65], [0, 15, 32, 43, 50, 65]], "lengths": [15.336820925487638, 15.336820925487642, 14.077859033056775], "checks": [[0, 65, false], [0, 64, false], [0, 62, false], [0, 61, false], [0, 60, false], [0, 59, false], [0, 58, false], [0, 56, false], [0, 55, false], [0, 54, false], [0, 53, false], [0, 52, false], [0, 51, false], [0, 50, false], [0, 43, false], [0, 42, false], [0, 41, false], [0, 34, false], [0, 32, false], [0, 28, false], [0, 27, false], [0, 15, true], [15, 65, false], [15, 64, false], [15, 62, false], [15, 61, false], [15, 60, false], [15, 59, false], [15, 58, false], [15, 56, false], [15, 55, false], [15, 54, false], [15, 53, false], [15, 52, false], [15, 51, false], [15, 50, false], [15, 43, false], [15, 42, false], [15, 41, false], [15, 34, false], [15, 32, true], [32, 65, false], [32, 64, false], [32, 62, false], [32, 61, false], [32, 60, false], [32, 59, false], [32, 58, false], [32, 56, false], [32, 55, false], [32, 54, false], [32, 53, false], [32, 52, false], [32, 51, false], [32, 50, false], [32, 43, true], [43, 65, false], [43, 64, false], [43, 62, false], [43, 61, false], [43, 60, false], [43, 59, false], [43, 58, false], [43, 56, false], [43, 55, false], [43, 54, false], [43, 53, false], [43, 52, false], [43, 51, false], [43, 50, true], [50, 65, true]]},el=id=>document.getElementById(id),cv=el('cv'),c=cv.getContext('2d'),boxes=D.boxes,r=D.res,W=12,H=8,Z=4,sl=el('slider');
+let mode=2,view='orbit',angle=.42,tilt=.48,demo=false,drag;
+const names=['① 原始 A*','② 删除共线点','③ 无碰撞直连'];
+D.routes.forEach((ids,i)=>{let b=document.createElement('button');b.innerHTML=names[i]+'<b>'+ids.length+' 点　'+D.lengths[i].toFixed(3)+' m</b>';b.onclick=()=>{mode=i;demo=false;draw()};el('routes').append(b)});
+sl.max=D.checks.length-1;sl.oninput=()=>draw();
+for(let v of ['orbit','side','top'])el(v).onclick=()=>{view=v;draw()};
+el('demo').onclick=()=>{demo=!demo;mode=2;sl.value=0;draw()};
+el('prev').onclick=()=>{sl.stepDown();draw()};el('next').onclick=()=>{sl.stepUp();draw()};
+for(let id of ['pad','raw'])el(id).onchange=()=>draw();
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onlostpointercapture=()=>drag=null;
+cv.onpointermove=e=>{if(!drag||view!='orbit')return;angle+=(e.clientX-drag[0])*.008;tilt=Math.min(1.54,Math.max(.04,tilt+(e.clientY-drag[1])*.007));drag=[e.clientX,e.clientY];draw()};
+function draw(){
+ const w=cv.clientWidth,h=cv.clientHeight,dpr=window.devicePixelRatio||1;
+ if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+ c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);
+ const a=view==='orbit'?angle:0,t=view==='orbit'?tilt:(view==='top'?Math.PI/2:0);
+ const ca=Math.cos(a),sa=Math.sin(a),ct=Math.cos(t),st=Math.sin(t);
+ const k=Math.min((w-48)/(W*Math.abs(ca)+H*Math.abs(sa)),(h-48)/(st*(H*Math.abs(ca)+W*Math.abs(sa))+Z*ct));
+ function xy([x,y,z]){x-=W/2;y-=H/2;return [w/2+k*(x*ca+y*sa),h/2-k*((y*ca-x*sa)*st+(z-Z/2)*ct)]}
+ function line(ps,stroke,width,fill){
+  c.beginPath();ps.forEach((p,i)=>{let [x,y]=xy(p);if(!i)c.moveTo(x,y);else c.lineTo(x,y)});
+  if(fill){c.closePath();c.fillStyle=fill;c.fill()}
+  c.strokeStyle=stroke;c.lineJoin='round';c.lineCap='round';c.lineWidth=width;c.stroke()
+ }
+ function dot(p,color,rad){c.beginPath();c.arc(...xy(p),rad,0,Math.PI*2);c.fillStyle=color;c.fill();c.strokeStyle='white';c.lineWidth=2;c.stroke()}
+ function label(p,str,dy=-11){let [x,y]=xy(p);c.textAlign='center';c.font='bold 13px sans-serif';c.strokeStyle='white';c.lineWidth=4;c.strokeText(str,x,y+dy);c.fillStyle='#254058';c.fillText(str,x,y+dy)}
+ const side=view==='side',top=view==='top',N=side?Z:H,plane=(x,v)=>side?[x,0,v]:[x,v,0];
+ line([plane(0,0),plane(W,0),plane(W,N),plane(0,N)],'#8a9faf',1.3,'#f0f5f8');
+ for(let x=0;x<=W;x++)line([plane(x,0),plane(x,N)],'#bccfdb',.75);
+ for(let y=0;y<=N;y++)line([plane(0,y),plane(W,y)],'#bccfdb',.75);
+ if(view==='orbit'){
+  for(let x of [0,W])for(let y of [0,H])line([[x,y,0],[x,y,Z]],'#b7c7d3',1);
+  line([[0,0,Z],[W,0,Z],[W,H,Z],[0,H,Z],[0,0,Z]],'#c7d3df',1)
+ }
+ label([0,0,0],'0',17);label([W,0,0],'X 12 m',17);
+ if(!side)label([0,H,0],'Y 8 m');if(!top)label([0,0,Z],'Z 4 m');
+ function box(b,extra){
+  let [x,y,z,X,Y,U]=b,low=U<Z;
+  if((top&&z>0)||(side&&z===0&&(y>0||Y<H)))return;
+  let rgb=extra?'223,128,15':low?'190,132,33':'32,52,70',col=o=>'rgba('+rgb+','+o+')';
+  let v=[x,y,z,X,Y,U].map((s,i)=>Math.max(0,Math.min([W,H,Z][i%3],s+(i<3?-extra:extra))));[x,y,z,X,Y,U]=v;
+  const mid=[[x,y,U],[X,y,U],[X,Y,U],[x,Y,U]];
+  const back=[[x,y,z],[X,y,z],[X,Y,z],[x,Y,z]];
+  function face(p){line(p,col(extra?.5:.8),extra?1:1.2,col(extra?.09:view==='orbit'?.22:.74))}
+  if(top){face(mid);return}
+  if(side){face([mid[0],mid[1],back[1],back[0]]);return}
+  face(mid);
+  for(let i=0;i<4;i++){let j=(i+1)%4;face([mid[i],mid[j],back[j],back[i]])}
+ }
+ if(el('pad').checked&&D.n){
+  let m=D.n*r;boxes.forEach(b=>box(b,m));
+  c.setLineDash([4,4]);line([plane(m,m),plane(W-m,m),plane(W-m,N-m),plane(m,N-m),plane(m,m)],'#d48016',1.5);c.setLineDash([])
+ }
+ boxes.forEach(b=>box(b,0));
+ const pts=D.raw,ids=D.routes[mode],step=+sl.value,[a1,b1,ok]=D.checks[step];
+ const path=demo?ids.filter(i=>i<=a1):ids;
+ if(mode && el('raw').checked){c.setLineDash([5,4]);line(pts,'#b4750d',2.6);c.setLineDash([])}
+ line(path.map(i=>pts[i]),'white',6);line(path.map(i=>pts[i]),'#076acc',3.4);
+ for(let i of path){dot(pts[i],'#086ac6',mode===2?5:3.5);if(mode===2&&i&&i<65)label(pts[i],'P'+i, i===43?23:-12)}
+ dot(pts[0],'#ee4747',7);dot(pts[65],'#1aa461',7);label(pts[0],'P0',22);label(pts[65],'P65');
+ for(let v of ['orbit','side','top'])el(v).classList.toggle('on',view===v);
+ [...el('routes').children].forEach((b,i)=>b.classList.toggle('on',i===mode));
+ el('note').textContent=view==='orbit'?'拖动旋转 · 路线透视显示':top?'省略门楣，切到侧视观察越墙高度':'省略门侧墙，切到俯视观察门洞位置';
+ el('controls').hidden=!demo;el('demo').textContent=demo?'返回完整路径':'逐次尝试直连 →';
+ el('title').textContent=['65 次移动，26 个转向点','P15 → P27　同向直线长 2.4 m','保留 4 个转向点，路程缩短 8.21%'][mode];
+ el('info').textContent=['每格边长 0.2 m。切换到俯视看两道门，再切换到侧视看中间的矮墙。','P16 至 P26 都在这条直线上。删掉这 11 个中间点后，蓝线仍然与原路径重合。','P0 → P15 → P32 → P43 → P50 → P65　｜　五段均通过膨胀地图检查。点击“逐次尝试直连”查看每一次判断。'][mode];
+ if(mode===1) {line([pts[15],pts[27]],'#008679',4);for(let i of [15,27])label(pts[i],'P'+i)}
+ if(demo){
+ let col=ok?'#008567':'#d6313d';c.setLineDash([8,5]);line([pts[a1],pts[b1]],col,3.5);c.setLineDash([]);
+ if(b1!==65){dot(pts[b1],col,5);label(pts[b1],'P'+b1)}
+ el('title').textContent='P'+a1+' → P'+b1+'　'+(ok?'可以直连':'碰到膨胀障碍');el('status').textContent=(step+1)+' / '+D.checks.length;
+ el('prev').disabled=!step;el('next').disabled=step===D.checks.length-1;
+ el('info').textContent=ok?(b1===65?'到达终点，五段全部选定。':'保留 P'+b1+'，从它出发，重新从终点向前试。'):'放弃红色虚线。保持起点 P'+a1+' 不动，改试前一个候选点 P'+D.checks[step+1][1]+'。';
+ }
+}
+window.onresize=draw;draw()
+</script></html>
