@@ -1,0 +1,100 @@
+<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第十三课 · 三次 B 样条</title>
+<style>
+*{box-sizing:border-box}body{background:#eef3f7;color:#19354a;font:15px system-ui;margin:0}main{max-width:1080px;margin:auto;padding:22px}header,nav,footer,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:24px;margin:0}small{color:#537084;font-size:14px}button{background:white;color:inherit;font:inherit;cursor:pointer;border:1px solid #ccdbe5;border-radius:9px;padding:7px 13px}button:hover{border-color:#07868a}button.on{color:white;background:#086d75;border-color:#086d75}button:disabled{opacity:.42;cursor:default}nav{margin:16px 0}nav button{flex:1;text-align:left;padding:12px 17px}b{font-size:19px;display:block;margin-top:3px}section,article{background:white;border-radius:14px;padding:14px 18px}canvas{width:100%;height:clamp(300px,43vh,530px);display:block;touch-action:none;cursor:grab}input{accent-color:#08767a}article{margin-top:12px}strong{font-size:17px}p{margin:8px 0 0;line-height:1.6}#slider{flex:1;min-width:90px}#status{font-weight:bold}footer{font-size:14px} @media(max-width:620px){main{padding:8px}section,article{padding:10px}button,nav button{padding:6px;font-size:13px}b{font-size:14px}h1{font-size:20px}nav{gap:4px}}
+select{font:inherit;color:#16445d;border-radius:6px;padding:4px;border:1px solid #aabcca} #weights{display:flex;gap:8px;margin:9px 0}#weights div{background:#eff4f8;padding:6px;flex:1;border-radius:6px;font:14px monospace}#weights i{display:block;height:5px;background:#007f82;margin:5px 0}#slider{width:100%}#pos{font:14px monospace}article{margin-top:10px}nav{margin:12px 0}.row{margin:6px 0}canvas{min-height:260px}@media(max-width:620px){#weights div{font-size:11px;padding:3px}nav button{min-height:78px}footer{font-size:12px}}
+</style><main>
+<header><h1>三次 B 样条　<span style="font-weight:400">从折线到曲线</span></h1><small>第 13 课　/　室内三维路径规划</small></header>
+<nav id=routes></nav>
+<section><header><div class=row><button id=orbit>三维</button><button id=top>俯视 XY</button><button id=side>侧视 XZ</button><select id=zoom aria-label="局部放大"><option value=0>全景</option><option value=1>第一道门</option><option value=2>矮墙</option><option value=4>第二道门</option></select></div><div class=row><label><input type=checkbox id=raw checked>原折线</label><label><input type=checkbox id=pad>膨胀区</label><label><input type=checkbox id=ctrl checked>控制点</label></div></header>
+<canvas id=cv></canvas>
+<footer><span>🔴 起点　🟢 终点　<span style="color:#007574">● 当前点</span>　<span style="color:#c02841">━ 碰撞段</span>　<span style="color:#926413">┄ 原折线</span></span><small id=note></small></footer></section>
+<article><header><strong id=title></strong><label>控制点最大间距 <select id=spacing><option value=1>1.2 m</option><option value=2>1.0 m</option><option value=3>0.8 m</option><option value=4 selected>0.6 m</option><option value=5>0.4 m</option></select></label></header>
+<div class=row><button id=play>▶ 播放</button><input id=slider aria-label="曲线参数" type=range min=0 max=600 value=300><span id=pos></span></div>
+<div id=weights></div><small id=info></small></article></main>
+<script>
+const D=__DATA__,el=id=>document.getElementById(id),cv=el('cv'),c=cv.getContext('2d'),boxes=D.boxes,r=D.res,W=12,H=8,Z=4,sl=el('slider');
+let mode=2,view='orbit',angle=.40,tilt=.43,drag,playing=false,epoch=0;
+const sp=el('spacing'),runs=D.runs,path=D.path;
+function stop(){playing=false;el('play').textContent='▶ 播放'}
+function animate(t){if(!playing)return;sl.value=Math.min(600,Math.floor((t-epoch)/16));draw();if(+sl.value>=600)stop();else requestAnimationFrame(animate)}
+el('play').onclick=()=>{if(playing)return stop();if(+sl.value===600)sl.value=0;playing=true;epoch=performance.now()-sl.value*16;el('play').textContent='Ⅱ 暂停';requestAnimationFrame(animate)};
+sl.oninput=()=>{stop();draw()};sp.onchange=()=>{mode=2;draw()};
+for(let v of ['orbit','side','top'])el(v).onclick=()=>{view=v;draw()};
+el('zoom').onchange=()=>{let j=+el('zoom').value;view=j===2?'side':j?'top':'orbit';stop();if(j){let target=path[j],best=Infinity;for(let i=0;i<=600;i++){let p=mode?runs[mode===1?0:+sp.value].pts[i]:path[Math.round(i/120)];let d=Math.hypot(...p.map((v,k)=>v-target[k]));if(d<best){best=d;sl.value=mode?i:120*j}}}draw()};
+for(let id of ['ctrl','raw','pad'])el(id).onchange=draw;
+for(let i=0;i<3;i++){let b=document.createElement('button');b.onclick=()=>{stop();mode=i;sl.value=i===1?100:300;draw()};el('routes').append(b)}
+function weights(n,u){
+ if(u===1)return Array.from({length:n},(_,i)=>+(i===n-1));
+ let U=Array.from({length:n+4},(_,i)=>Math.min(1,Math.max(0,(i-3)/(n-3))));
+ function B(i,p){if(!p)return +(U[i]<=u&&u<U[i+1]);let a=U[i+p]-U[i],b=U[i+p+1]-U[i+1];return (a?(u-U[i])/a*B(i,p-1):0)+(b?(U[i+p+1]-u)/b*B(i+1,p-1):0)}
+ return Array.from({length:n},(_,i)=>B(i,3))
+}
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onlostpointercapture=()=>drag=null;
+cv.onpointermove=e=>{if(!drag||view!='orbit')return;angle+=(e.clientX-drag[0])*.008;tilt=Math.min(1.54,Math.max(.04,tilt+(e.clientY-drag[1])*.007));drag=[e.clientX,e.clientY];draw()};
+function draw(){
+ const zoom=+el('zoom').value;const w=cv.clientWidth,h=cv.clientHeight,dpr=window.devicePixelRatio||1;
+ if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+ c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);
+ const a=view==='orbit'?angle:0,t=view==='orbit'?tilt:(view==='top'?Math.PI/2:0);
+ const ca=Math.cos(a),sa=Math.sin(a),ct=Math.cos(t),st=Math.sin(t);
+ const k=(zoom?3.8:1)*Math.min((w-48)/(W*Math.abs(ca)+H*Math.abs(sa)),(h-48)/(st*(H*Math.abs(ca)+W*Math.abs(sa))+Z*ct));
+ function xy([x,y,z]){let focus=zoom?path[zoom]:[W/2,H/2,Z/2];x-=focus[0];y-=focus[1];return [w/2+k*(x*ca+y*sa),h/2-k*((y*ca-x*sa)*st+(z-focus[2])*ct)]}
+ function line(ps,stroke,width,fill){
+  c.beginPath();ps.forEach((p,i)=>{let [x,y]=xy(p);if(!i)c.moveTo(x,y);else c.lineTo(x,y)});
+  if(fill){c.closePath();c.fillStyle=fill;c.fill()}
+  c.strokeStyle=stroke;c.lineJoin='round';c.lineCap='round';c.lineWidth=width;c.stroke()
+ }
+ function dot(p,color,rad){c.beginPath();c.arc(...xy(p),rad,0,Math.PI*2);c.fillStyle=color;c.fill();c.strokeStyle='white';c.lineWidth=2;c.stroke()}
+ function label(p,str,dy=-11){let [x,y]=xy(p);c.textAlign='center';c.font='bold 13px sans-serif';c.strokeStyle='white';c.lineWidth=4;c.strokeText(str,x,y+dy);c.fillStyle='#254058';c.fillText(str,x,y+dy)}
+ const side=view==='side',top=view==='top',N=side?Z:H,plane=(x,v)=>side?[x,0,v]:[x,v,0];
+ line([plane(0,0),plane(W,0),plane(W,N),plane(0,N)],'#8a9faf',1.3,'#f0f5f8');
+ for(let x=0;x<=W;x++)line([plane(x,0),plane(x,N)],'#bccfdb',.75);
+ for(let y=0;y<=N;y++)line([plane(0,y),plane(W,y)],'#bccfdb',.75);
+ if(view==='orbit'){
+  for(let x of [0,W])for(let y of [0,H])line([[x,y,0],[x,y,Z]],'#b7c7d3',1);
+  line([[0,0,Z],[W,0,Z],[W,H,Z],[0,H,Z],[0,0,Z]],'#c7d3df',1)
+ }
+ label([0,0,0],'0',17);label([W,0,0],'X 12 m',17);
+ if(!side)label([0,H,0],'Y 8 m');if(!top)label([0,0,Z],'Z 4 m');
+ function box(b,extra){
+  let [x,y,z,X,Y,U]=b,low=U<Z;
+  if((top&&z>0)||(side&&z===0&&(y>0||Y<H)))return;
+  let rgb=extra?'223,128,15':low?'190,132,33':'32,52,70',col=o=>'rgba('+rgb+','+o+')';
+  let v=[x,y,z,X,Y,U].map((s,i)=>Math.max(0,Math.min([W,H,Z][i%3],s+(i<3?-extra:extra))));[x,y,z,X,Y,U]=v;
+  const mid=[[x,y,U],[X,y,U],[X,Y,U],[x,Y,U]];
+  const back=[[x,y,z],[X,y,z],[X,Y,z],[x,Y,z]];
+  function face(p){line(p,col(extra?.5:.8),extra?1:1.2,col(extra?.09:view==='orbit'?.22:.74))}
+  if(top){face(mid);return}
+  if(side){face([mid[0],mid[1],back[1],back[0]]);return}
+  face(mid);
+  for(let i=0;i<4;i++){let j=(i+1)%4;face([mid[i],mid[j],back[j],back[i]])}
+ }
+ if(el('pad').checked&&D.n){
+  let m=D.n*r;boxes.forEach(b=>box(b,m));
+  c.setLineDash([4,4]);line([plane(m,m),plane(W-m,m),plane(W-m,N-m),plane(m,N-m),plane(m,m)],'#d48016',1.5);c.setLineDash([])
+ }
+ boxes.forEach(b=>box(b,0));
+ const idx=+sl.value,u=idx/600,run=runs[mode===1?0:+sp.value],pts=mode?run.pts:path,cp=mode?run.ctrl:path;
+ const wt=mode?weights(cp.length,u):path.map((_,i)=>Math.max(0,1-Math.abs(u*5-i)));
+ const pos=[0,1,2].map(k=>wt.reduce((a,v,i)=>a+v*cp[i][k],0));
+ const color=mode?'#086aca':'#ac7622';
+ if(mode&&el('raw').checked){c.setLineDash([6,4]);line(path,'#b67e1e',2.6);c.setLineDash([])}
+ line(pts,'white',6);line(pts,color,3.3);
+ if(mode)for(let j=1;j<pts.length;j++)if(run.hits[j-1]||run.hits[j])line([pts[j-1],pts[j]],'#df2845',4.6)
+ if(el('ctrl').checked)cp.forEach((p,i)=>{if(wt[i]>1e-7)line([p,pos],'#078582',1.4);dot(p,wt[i]>1e-7?'#087f83':'#778da4',wt[i]>1e-7?5:3.4)});
+ if(!mode||el('raw').checked)path.slice(1,-1).forEach((p,i)=>label(p,'P'+[15,32,43,50][i],i===2?23:-12));
+ dot(path[0],'#e94749',7);dot(path[5],'#179856',7);dot(pos,mode&&run.hits[idx]?'#c71936':'#007574',8);
+ for(let v of ['orbit','side','top'])el(v).classList.toggle('on',view===v);
+ [...el('routes').children].forEach((b,i)=>{let rt=runs[i===1?0:+sp.value];let msg=['① 原始折线','② 直接平滑','③ 加密后平滑'][i]+'<b>'+(i?rt.ctrl.length:6)+' 点　'+(i?rt.length.toFixed(3):'14.078')+' m</b>';if(b.innerHTML!==msg)b.innerHTML=msg;b.classList.toggle('on',mode===i)});
+ el('note').textContent=zoom?'局部放大 3.8 倍 · 切换全景复位':top?'隐藏门楣 · 越墙高度请看侧视':side?'隐藏门侧墙 · 门洞位置请看俯视':'拖动旋转 · 路径透视显示';
+ let good=!mode||run.ok;
+ el('title').style.color=good?'#006d6b':'#c62039';
+ el('title').textContent=!mode?'6 个航点 · 4 处转弯':good?'整条曲线通过膨胀地图检查':run.hits[idx]?'当前碰撞 · '+run.hits[idx]:'曲线未通过 · '+[...new Set(run.hits.filter(Boolean))].join('、');
+ el('pos').textContent='u = '+u.toFixed(3)+'　('+pos.map(x=>x.toFixed(2)).join(', ')+') m';
+ el('weights').innerHTML=wt.map((w,i)=>w>1e-7?'<div>Q'+i+'　'+(w*100).toFixed(2)+'%<i style="width:'+100*w+'%"></i></div>':'').join('');
+ el('info').textContent=mode?'上方是当前控制点权重。红段按 601 个显示点近似标注，整条曲线另用递归包围盒检查。播放按参数推进，不代表飞行速度。':'每一段由相邻两点线性插值。切换到直接平滑，观察第一道门前的红段。';
+}
+window.onresize=draw;draw()
+</script></html>

@@ -1,0 +1,143 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>第十四课 · B 样条轨迹实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf3f6;color:#193448;font:15px system-ui}main{max-width:1240px;padding:18px;margin:auto}header,nav,.row,footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:23px;margin:0}small,footer{font-size:13px;color:#536e80}button,select,input{font:inherit;color:inherit}button,select,input[type=number]{background:white;border:1px solid #cddce4;border-radius:8px;padding:6px 10px;cursor:pointer}button:hover{border-color:#047773}.on,#play{background:#006e70;color:white;border-color:#006e70}input{accent-color:#007979}nav{margin:14px 0}nav button{text-align:left;flex:1;padding:11px 15px}nav b{display:block;font-size:18px;margin-bottom:4px}nav span{font-size:13px}section,aside,article{background:white;border-radius:13px;padding:14px;min-width:0}#grid{display:grid;grid-template-columns:1.9fr 1fr;gap:12px}canvas{display:block;touch-action:none;width:100%;cursor:crosshair}#cv{height:clamp(340px,45vh,530px);cursor:grab}aside{display:flex;flex-direction:column;justify-content:space-between;gap:6px}aside canvas{height:104px}aside b{font-size:18px;font-variant-numeric:tabular-nums}#xyz{font:14px monospace;line-height:1.75;white-space:pre;color:#344f66}article{margin-top:12px}#slider{flex:1;min-width:80px}#time{font:15px monospace}input[type=number]{width:68px;padding:4px 6px}#message{font-size:14px;margin:10px 0 2px}#limits{margin-top:12px;border-top:1px solid #e0e8ee;padding-top:12px}#hint{color:#466579;font-size:13px}.teal{color:#007c77}.orange{color:#b85813}
+@media(max-width:860px){#grid{grid-template-columns:1fr}#cv{height:340px}aside canvas{height:90px}main{padding:8px}nav{gap:4px}nav button{padding:7px}nav b{font-size:14px}nav span{font-size:12px}h1{font-size:20px}header,footer,.row{gap:5px}button{padding:6px}section,aside{padding:9px}#xyz{font-size:13px}}
+</style>
+<main><header><h1>三维 B 样条 · 轨迹实验室</h1><small id="summary"></small></header>
+<nav id=modes></nav><div id=grid><section>
+<header><div class=row><button id=orbit>三维</button><button id=top>俯视</button><button id=side>侧视</button></div><div class=row><label><input id=follow type=checkbox>跟随</label><label><input id=pad type=checkbox>膨胀区</label><label><input id=arrows type=checkbox checked>向量</label></div></header>
+<canvas id=cv></canvas>
+<footer><span class=teal>━ 已飞行　↗ 速度</span><span class=orange>↗ 加速度</span><span id=note>拖动旋转 · 机体放大显示</span></footer>
+</section><aside>
+<header><strong class=teal>速度大小</strong><b id=speed></b></header><canvas id=vplot></canvas>
+<header><strong class=orange>加速度大小</strong><b id=acc></b></header><canvas id=aplot></canvas>
+<small>点击曲线定位时刻，虚线为限值</small><div id=xyz></div>
+</aside></div>
+<article><div class=row><button id=play>▶ 播放</button><button id=reset>回起点</button><input id=slider type=range min=0 max=10000 value=0 aria-label="飞行进度"><span id=time></span><select id=rate aria-label="回放倍率"><option value=.25>0.25×</option><option value=.5>0.5×</option><option value=1 selected>1×</option><option value=2>2×</option><option value=4>4×</option></select></div>
+<div id=limits class=row><label>速度上限 <input type=number id=vlim min=.1 max=10 step=.1 value=2> m/s</label><label>加速度上限 <input type=number id=alim min=.1 max=10 step=.1 value=1.5> m/s²</label><button id=apply>重新分配时间</button><button id=peak>跳到加速度峰值</button></div>
+<p id=message></p><small id=hint>速度箭头按 0.65 秒缩放，加速度箭头按 0.45 秒² 缩放。姿态按理想推力方向示意，无飞控或电机动力学。回放倍率只改变观看速度。</small>
+</article></main>
+<script>
+const D=__DATA__,el=id=>document.getElementById(id),cv=el('cv'),c=cv.getContext('2d'),boxes=D.boxes,r=D.res,W=12,H=8,Z=4,sl=el('slider');
+let mode=2,view='orbit',angle=.41,tilt=.49,drag,playing=false,last=0,s=0,T=D.T,V=D.speed,A=D.accel,auto=D.T,cache=[];
+el('summary').textContent=D.length.toFixed(3)+' m　·　'+D.splines[0][0].length+' 个控制点　·　运动学仿真';
+el('vlim').value=V;el('alim').value=A;
+const add=(v,w,k=1)=>v.map((x,i)=>x+k*w[i]),mul=(v,k)=>v.map(x=>x*k),norm=v=>Math.hypot(...v),unit=v=>mul(v,1/norm(v)),cross=([x,y,z],[a,b,c])=>[y*c-z*b,z*a-x*c,x*b-y*a];
+function evalSpline([Q,p,U],u){
+ if(u>=1)return Q.at(-1);
+ let j=p;while(U[j+1]<=u)j++;
+ let d=Q.slice(j-p,j+1);
+ for(let k=1;k<=p;k++)for(let i=p;i>=k;i--){let m=j-p+i,f=(u-U[m])/(U[m+p+1-k]-U[m]);d[i]=add(mul(d[i-1],1-f),d[i],f)}
+ return d[p]
+}
+function state(x){
+ const z=Math.min(x,1-x),f=z**3*(10-15*z+6*z*z),u=mode?(x<=.5?f:1-f):x,du=(mode?30*x*x*(1-x)**2:1)/T,ddu=mode?60*x*(1-x)*(1-2*x)/(T*T):0;
+ let [p,q,b]=D.splines.map(sp=>evalSpline(sp,u))
+ return {p,u,v:mul(q,du),a:add(mul(b,du*du),q,ddu)}
+}
+const path=Array.from({length:601},(_,i)=>evalSpline(D.splines[0],i/600));
+function stop(){playing=false;el('play').textContent=s>=1?'▶ 重播':'▶ 播放';cancelAnimationFrame(frame)}
+let frame;
+function animate(t){if(!playing)return;s=Math.min(1,s+Math.max(0,t-last)/1000*+el('rate').value/T);last=t;draw();if(s===1)stop();else frame=requestAnimationFrame(animate)}
+el('play').onclick=()=>{if(playing)return stop();if(s>=1)s=0;last=performance.now();playing=true;el('play').textContent='Ⅱ 暂停';frame=requestAnimationFrame(animate)};
+function seek(x){s=Math.max(0,Math.min(1,x));stop();draw()}
+el('reset').onclick=()=>seek(0);sl.oninput=()=>seek(+sl.value/10000);
+el('peak').onclick=()=>seek(D.stats[+!!mode].ta);
+document.onvisibilitychange=()=>{if(document.hidden)stop()};
+for(let v of ['orbit','side','top'])el(v).onclick=()=>{view=v;draw()};
+for(let id of ['arrows','pad','follow'])el(id).onchange=draw;
+for(let i=0;i<3;i++){let b=document.createElement('button');b.onclick=()=>select(i);el('modes').append(b)}
+function select(i){
+ mode=i;T=i===2?auto:10;
+ [...el('modes').children].forEach((b,j)=>{let t=j===2?auto:10,q=D.stats[+!!j];b.classList.toggle('on',j===i);b.innerHTML='<b>'+['① 线性参数','② 五次启停','③ 限速限加速度'][j]+' · '+t.toFixed(1)+' s</b><span>峰值 '+(q.v/t).toFixed(2)+' m/s　'+(q.a/t**2).toFixed(2)+' m/s²</span>'});
+ cache=Array.from({length:1201},(_,i)=>{let st=state(i/1200);return [norm(st.v),norm(st.a)]})
+ let q=D.stats[+!!i],pass=q.V/T<=V&&q.A/T**2<=A;
+ el('message').textContent=(i===0?'参数匀速，首尾速度非零。':i===1?'首尾静止，观察转弯处的加速度。':'按两项约束中更严格的一项拉长或缩短总用时。')+(pass?'两项保守上界均满足限值。':'当前方案未通过限值检查。')+'  速度上界 '+(q.V/T).toFixed(3)+' m/s，加速度上界 '+(q.A/T**2).toFixed(3)+' m/s²。'
+ seek(0)
+}
+el('apply').onclick=()=>{let v=+el('vlim').value,a=+el('alim').value;if(!(v>=.1&&v<=10&&a>=.1&&a<=10)){el('message').textContent='请将两个演示限值都设置在 0.1 到 10 之间。';return}V=v;A=a;let q=D.stats[1];auto=Math.ceil(10*Math.max(q.V/V,Math.sqrt(q.A/A)))/10;select(2)}
+function chart(id,j,color,lim,current){
+ let cv=el(id),ctx=cv.getContext('2d'),w=cv.clientWidth,h=cv.clientHeight,dpr=devicePixelRatio||1;
+ if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h)
+ let high=Math.max(lim,...cache.map(q=>q[j]))*1.12,X=f=>6+(w-12)*f,Y=v=>h-18-(h-25)*v/high;
+ ctx.beginPath();cache.forEach((q,i)=>ctx.lineTo(X(i/1200),Y(q[j])));ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();ctx.lineTo(X(1),Y(0));ctx.lineTo(X(0),Y(0));ctx.fillStyle=color+'14';ctx.fill()
+ ctx.beginPath();ctx.moveTo(X(0),Y(lim));ctx.lineTo(X(1),Y(lim));ctx.setLineDash([5,4]);ctx.strokeStyle='#bc4057';ctx.lineWidth=1;ctx.stroke();ctx.setLineDash([]);
+ ctx.beginPath();ctx.moveTo(X(s),4);ctx.lineTo(X(s),Y(0));ctx.strokeStyle='#385568';ctx.stroke();ctx.beginPath();ctx.arc(X(s),Y(current),4,0,7);ctx.fillStyle=color;ctx.fill()
+ ctx.font='12px system-ui';ctx.fillStyle='#657b8a';ctx.fillText('0 s',5,h-2);ctx.textAlign='right';ctx.fillText(T.toFixed(1)+' s',w-5,h-2);ctx.textAlign='left'
+}
+for(let id of ['vplot','aplot'])el(id).onpointerdown=e=>seek((e.offsetX-6)/(el(id).clientWidth-12));
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onlostpointercapture=()=>drag=null;
+cv.onpointermove=e=>{if(!drag||view!='orbit')return;angle+=(e.clientX-drag[0])*.008;tilt=Math.min(1.54,Math.max(.04,tilt+(e.clientY-drag[1])*.007));drag=[e.clientX,e.clientY];draw()};
+function draw(){
+ const {p:pos,u,v, a:acc}=state(s), zoom=el('follow').checked;const w=cv.clientWidth,h=cv.clientHeight,dpr=window.devicePixelRatio||1;
+ if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+ c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,w,h);
+ const a=view==='orbit'?angle:0,t=view==='orbit'?tilt:(view==='top'?Math.PI/2:0);
+ const ca=Math.cos(a),sa=Math.sin(a),ct=Math.cos(t),st=Math.sin(t);
+ const k=(zoom?2.6:1)*Math.min((w-48)/(W*Math.abs(ca)+H*Math.abs(sa)),(h-48)/(st*(H*Math.abs(ca)+W*Math.abs(sa))+Z*ct));
+ function xy([x,y,z]){let focus=zoom?pos:[W/2,H/2,Z/2];x-=focus[0];y-=focus[1];return [w/2+k*(x*ca+y*sa),h/2-k*((y*ca-x*sa)*st+(z-focus[2])*ct)]}
+ function line(ps,stroke,width,fill){
+  c.beginPath();ps.forEach((p,i)=>{let [x,y]=xy(p);if(!i)c.moveTo(x,y);else c.lineTo(x,y)});
+  if(fill){c.closePath();c.fillStyle=fill;c.fill()}
+  c.strokeStyle=stroke;c.lineJoin='round';c.lineCap='round';c.lineWidth=width;c.stroke()
+ }
+ function dot(p,color,rad){c.beginPath();c.arc(...xy(p),rad,0,Math.PI*2);c.fillStyle=color;c.fill();c.strokeStyle='white';c.lineWidth=2;c.stroke()}
+ function label(p,str,dy=-11){let [x,y]=xy(p);c.textAlign='center';c.font='bold 13px sans-serif';c.strokeStyle='white';c.lineWidth=4;c.strokeText(str,x,y+dy);c.fillStyle='#254058';c.fillText(str,x,y+dy)}
+ const side=view==='side',top=view==='top',N=side?Z:H,plane=(x,v)=>side?[x,0,v]:[x,v,0];
+ line([plane(0,0),plane(W,0),plane(W,N),plane(0,N)],'#8a9faf',1.3,'#f0f5f8');
+ for(let x=0;x<=W;x++)line([plane(x,0),plane(x,N)],'#bccfdb',.75);
+ for(let y=0;y<=N;y++)line([plane(0,y),plane(W,y)],'#bccfdb',.75);
+ if(view==='orbit'){
+  for(let x of [0,W])for(let y of [0,H])line([[x,y,0],[x,y,Z]],'#b7c7d3',1);
+  line([[0,0,Z],[W,0,Z],[W,H,Z],[0,H,Z],[0,0,Z]],'#c7d3df',1)
+ }
+ label([0,0,0],'0',17);label([W,0,0],'X 12 m',17);
+ if(!side)label([0,H,0],'Y 8 m');if(!top)label([0,0,Z],'Z 4 m');
+ function box(b,extra){
+  let [x,y,z,X,Y,U]=b,low=U<Z;
+  if((top&&z>0)||(side&&z===0&&(y>0||Y<H)))return;
+  let rgb=extra?'223,128,15':low?'190,132,33':'32,52,70',col=o=>'rgba('+rgb+','+o+')';
+  let v=[x,y,z,X,Y,U].map((s,i)=>Math.max(0,Math.min([W,H,Z][i%3],s+(i<3?-extra:extra))));[x,y,z,X,Y,U]=v;
+  const mid=[[x,y,U],[X,y,U],[X,Y,U],[x,Y,U]];
+  const back=[[x,y,z],[X,y,z],[X,Y,z],[x,Y,z]];
+  function face(p){line(p,col(extra?.5:.8),extra?1:1.2,col(extra?.09:view==='orbit'?.22:.74))}
+  if(top){face(mid);return}
+  if(side){face([mid[0],mid[1],back[1],back[0]]);return}
+  face(mid);
+  for(let i=0;i<4;i++){let j=(i+1)%4;face([mid[i],mid[j],back[j],back[i]])}
+ }
+ if(el('pad').checked&&D.n){
+  let m=D.n*r;boxes.forEach(b=>box(b,m));
+  c.setLineDash([4,4]);line([plane(m,m),plane(W-m,m),plane(W-m,N-m),plane(m,N-m),plane(m,m)],'#d48016',1.5);c.setLineDash([])
+ }
+ boxes.forEach(b=>box(b,0));
+ line(path,'#fff',6);line(path,'#7298be',3);
+ line([...path.slice(0,Math.floor(600*u)+1),pos],'#00847d',4);
+ dot(path[0],'#ed5053',6);dot(path.at(-1),'#21995a',6);label(path[0],'起点',21);label(path.at(-1),'终点');
+ const ground=[pos[0],pos[1],0];c.setLineDash([3,5]);line([ground,pos],'#52708a',1);c.setLineDash([]);if(!top)dot(ground,'#6a8294',3);
+ function arrow(vec,f,col){
+ let end=add(pos,vec,f),[x,y]=xy(pos),[X,Y]=xy(end),b=Math.atan2(Y-y,X-x);
+ if(Math.hypot(Y-y,X-x)<4)return;
+ line([pos,end],col,3);c.beginPath();c.moveTo(X,Y);for(let d of [-.45,.45])c.lineTo(X-10*Math.cos(b+d),Y-10*Math.sin(b+d));c.closePath();c.fillStyle=col;c.fill()}
+ if(el('arrows').checked){arrow(v,.65,'#008481');arrow(acc,.45,'#d8651b')}
+ const ez=unit(add(acc,[0,0,9.81])),ey=unit(cross(ez,[1,0,0])),ex=cross(ey,ez),scale=Math.max(.17,12/k);
+ function local(x,y,z=0){return add(add(add(pos,ex,x*scale),ey,y*scale),ez,z*scale)}
+ for(let x of [-1,1])for(let y of [-1,1]){
+ line([pos,local(x,y)],'#142f45',4);
+ let ring=Array.from({length:25},(_,i)=>local(x+.66*Math.cos(i*Math.PI/12),y+.66*Math.sin(i*Math.PI/12),.1))
+ line(ring,x===1?'#007873':'#223953',1.7,'#b4e2ec99');dot(local(x,y),'#25465b',2.6)}
+ dot(pos,'#15354c',6);dot(local(.38,0,.2),'#ffbb3c',2.5)
+ for(let id of ['orbit','top','side'])el(id).classList.toggle('on',view===id)
+ el('note').textContent=top?'俯视隐藏门楣':side?'侧视隐藏门侧墙':'拖动旋转 · 机体放大示意';
+ sl.value=Math.round(s*10000);el('time').textContent=(s*T).toFixed(2)+' / '+T.toFixed(1)+' s';
+ let speed=norm(v),accel=norm(acc);
+ el('speed').textContent=speed.toFixed(3)+' m/s';el('acc').textContent=accel.toFixed(3)+' m/s²';
+ el('speed').style.color=speed>V?'#c23450':'#17364d';el('acc').style.color=accel>A?'#c23450':'#17364d';
+ let fmt=p=>p.map(x=>(Math.abs(x)<.0005?0:x).toFixed(3).padStart(6)).join(' ');
+ el('xyz').textContent='u = '+u.toFixed(4)+'       X / Y / Z\n位置  '+fmt(pos)+'\n速度  '+fmt(v)+'\n加速  '+fmt(acc)
+ chart('vplot',0,'#007d7b',V,speed);chart('aplot',1,'#cc621e',A,accel)
+}
+window.onresize=draw;select(2)
+</script></html>
